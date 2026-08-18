@@ -1,11 +1,14 @@
-# `Nullable<T>.GetType()` returns `Nullable\`1` on Blazor WebAssembly (.NET 9 / .NET 10)
+# `Nullable<T>.GetType()` returns `Nullable\`1` on Blazor WebAssembly (.NET 9, 10 and 11)
 
 Minimal reproduction for a Mono interpreter regression: calling `GetType()` on a `Nullable<T>`
 returns `System.Nullable\`1[[T]]` instead of the underlying type `T`.
 
 This is a regression of [dotnet/runtime#61007](https://github.com/dotnet/runtime/issues/61007),
 which was fixed in November 2021 by [dotnet/runtime#61020](https://github.com/dotnet/runtime/pull/61020).
-It works correctly on .NET 8 and is broken again on .NET 9 and .NET 10.
+It works correctly on .NET 8, is broken again on .NET 9 and .NET 10, and is **still broken on
+.NET 11 preview 7**.
+
+Tracking issue: [dotnet/runtime#132461](https://github.com/dotnet/runtime/issues/132461)
 
 ## Documented contract being violated
 
@@ -24,30 +27,33 @@ Type typeOfA = a.GetType();
 Console.WriteLine(typeOfA.FullName);
 ```
 
-That sample fails on .NET 9 and .NET 10 WebAssembly.
+That sample fails on .NET 9, .NET 10 and .NET 11 WebAssembly.
 
 ## Repro
 
-Three identical Blazor WebAssembly apps, differing only in `TargetFramework` and the matching
-`Microsoft.AspNetCore.Components.WebAssembly` version. `src/Net8`, `src/Net9`, `src/Net10` share
-byte-identical `Root.razor`.
+Four Blazor WebAssembly apps, differing only in `TargetFramework` and the matching
+`Microsoft.AspNetCore.Components.WebAssembly` version. `src/Net8`, `src/Net9`, `src/Net10` and
+`src/Net11` share a byte-identical `Root.razor`.
 
 ```bash
-dotnet run --project src/Net10
+dotnet run --project src/Net8      # correct
+dotnet run --project src/Net9      # broken
+dotnet run --project src/Net10     # broken
+dotnet run --project src/Net11     # broken (needs an 11.0 preview SDK)
 ```
 
 Open the page and read the `<pre id="result">` block.
 
 ## Results
 
-| check | .NET 8.0.25 | .NET 9.0.14 | .NET 10.0.5 |
-| --- | --- | --- | --- |
-| `int? a = 17; a.GetType()` | `System.Int32` | `System.Nullable\`1[[System.Int32]]` | `System.Nullable\`1[[System.Int32]]` |
-| `M<T>(T? v) => v.GetType()` | `Style` | `System.Nullable\`1[[Style]]` | `System.Nullable\`1[[Style]]` |
-| `[Description]` resolved via `value.GetType().GetField(name)` | `p24-bd` | miss, falls back to `extralargebold` | miss, falls back to `extralargebold` |
-| `typeof(T).GetField(name)` | `p24-bd` | `p24-bd` | `p24-bd` |
-| `value.Value.GetType()` | `Style` | `Style` | `Style` |
-| box stored in an `object` local, then `.GetType()` | `System.Int32` | `System.Int32` | `System.Int32` |
+| check | 8.0.25 | 9.0.14 | 10.0.5 | 11.0.0-preview.7 |
+| --- | --- | --- | --- | --- |
+| `int? a = 17; a.GetType()` | `System.Int32` | `Nullable\`1` | `Nullable\`1` | `Nullable\`1` |
+| `M<T>(T? v) => v.GetType()` | `Style` | `Nullable\`1` | `Nullable\`1` | `Nullable\`1` |
+| `[Description]` resolved via `value.GetType().GetField(name)` | `p24-bd` | miss, falls back to `extralargebold` | miss | miss |
+| `typeof(T).GetField(name)` | `p24-bd` | `p24-bd` | `p24-bd` | `p24-bd` |
+| `value.Value.GetType()` | `Style` | `Style` | `Style` | `Style` |
+| box stored in an `object` local, then `.GetType()` | `System.Int32` | `System.Int32` | `System.Int32` | `System.Int32` |
 
 The last three rows are the workarounds, and they also isolate the mechanism.
 
@@ -73,7 +79,7 @@ The IL of the failing method is **byte-identical between the `Net8` and `Net9` b
 over the method body, same SDK 10.0.201 compiling both), yet the two runtimes disagree. A language or
 codegen change could not produce that.
 
-For the same reason the C# 14 `field` contextual keyword is not involved: `.NET 9` defaults to C# 13,
+For the same reason the C# 14 `field` contextual keyword is not involved: .NET 9 defaults to C# 13,
 which predates the feature, and the failing generic method here declares no identifier named `field`
 at all. The locals in this repro are named `enumField` specifically to remove that question.
 
@@ -89,7 +95,7 @@ through `[Description]`:
 ```csharp
 var enumField = value.GetType().GetField(value.ToString());
 return enumField is null
-    ? value.ToString().ToLower()          // <- silently taken on .NET 9 / .NET 10 WASM
+    ? value.ToString().ToLower()          // <- silently taken on .NET 9, 10 and 11 WASM
     : enumField.GetCustomAttribute<DescriptionAttribute>()!.Description;
 ```
 
@@ -98,6 +104,7 @@ application renders with a class that does not exist. No exception, no log entry
 
 ## Environment
 
-- Windows 11, SDK 10.0.201 (also present: 9.0.312)
+- Windows 11 x64
+- SDK 10.0.201 built `Net8`, `Net9` and `Net10`; SDK 11.0.100-preview.7.26381.103 built `Net11`
 - Chrome, Blazor WebAssembly, Debug builds, interpreter (no AOT)
 - `RuntimeInformation.FrameworkDescription` as reported by each app is in the table above
