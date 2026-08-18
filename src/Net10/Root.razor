@@ -1,0 +1,71 @@
+@using System.ComponentModel
+@using System.Reflection
+
+<h3>Nullable&lt;T&gt;.GetType() on Blazor WebAssembly</h3>
+<pre id="result">@report</pre>
+
+@code {
+    private string report = string.Empty;
+
+    private enum Style
+    {
+        [Description("p24-bd")]
+        ExtraLargeBold,
+    }
+
+    protected override void OnInitialized()
+    {
+        int? number = 17;
+        Style? style = Style.ExtraLargeBold;
+
+        var lines = new List<string>
+        {
+            $"runtime : {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}",
+            string.Empty,
+            "1. the sample published in the C# docs: int? a = 17; a.GetType().FullName",
+            "   expected : System.Int32",
+            $"   actual   : {number.GetType().FullName}",
+            string.Empty,
+            "2. the same call inside a generic method: M<T>(T? v) => v.GetType()",
+            $"   expected : {typeof(Style).FullName}",
+            $"   actual   : {GetTypeOfNullable(style).FullName}",
+            string.Empty,
+            "3. real-world effect: resolving a [Description] attribute via value.GetType()",
+            "   expected : p24-bd",
+            $"   actual   : {DescriptionViaGetType(style)}",
+            string.Empty,
+            "4. shapes that behave correctly on every runtime",
+            $"   typeof(T).GetField(name)      : {DescriptionViaTypeOf(style)}",
+            $"   value.Value.GetType()         : {style!.Value.GetType().FullName}",
+            $"   box stored in an object local : {BoxToLocal(number).GetType().FullName}",
+        };
+
+        report = string.Join(Environment.NewLine, lines);
+    }
+
+    private static Type GetTypeOfNullable<T>(T? value) where T : struct
+    {
+        return value.GetType();
+    }
+
+    private static object BoxToLocal<T>(T? value) where T : struct
+    {
+        object boxed = value!;
+        return boxed;
+    }
+
+    private static string DescriptionViaGetType<T>(T? value) where T : struct
+    {
+        var name = value.ToString()!;
+        var enumField = value.GetType().GetField(name);
+        return enumField?.GetCustomAttribute<DescriptionAttribute>()?.Description
+            ?? $"(GetField missed, silently fell back to '{name.ToLowerInvariant()}')";
+    }
+
+    private static string DescriptionViaTypeOf<T>(T? value) where T : struct
+    {
+        var name = value.ToString()!;
+        var enumField = typeof(T).GetField(name);
+        return enumField?.GetCustomAttribute<DescriptionAttribute>()?.Description ?? "(GetField missed)";
+    }
+}
